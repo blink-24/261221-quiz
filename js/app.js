@@ -166,11 +166,25 @@
     renderSync();
   }
 
+  // 시트 저장 상태: idle(보낼 것 없음) | sending | saved(저장 확인) | failed(확인 실패, 자동 재시도)
+  var syncState = 'idle';
   function renderSync() {
     var el = $('#sync');
-    if (!CFG.SHEET_WEBAPP_URL) { el.textContent = '기록 저장: 이 기기에만'; return; }
-    var q = load(KEY_QUEUE, []);
-    el.textContent = q.length ? '시트 전송 대기 ' + q.length + '건' : '시트 연결됨';
+    var box = $('#save-status');
+    if (!CFG.SHEET_WEBAPP_URL) { el.textContent = '기록 저장: 이 기기에만'; if (box) box.hidden = true; return; }
+    var n = load(KEY_QUEUE, []).length;
+    var text, cls;
+    if (n && syncState === 'failed') {
+      text = '선생님 시트에 아직 저장되지 않았어요(' + n + '건). 인터넷 연결을 확인해 주세요. 자동으로 다시 보냅니다.'; cls = 'is-failed';
+    } else if (n) {
+      text = '선생님 시트에 저장하는 중…'; cls = 'is-sending';
+    } else if (syncState === 'saved') {
+      text = '선생님 시트에 저장되었어요.'; cls = 'is-saved';
+    } else {
+      text = ''; cls = '';
+    }
+    el.textContent = n ? (syncState === 'failed' ? '시트 저장 실패 · ' + n + '건 대기' : '시트 저장 중…') : (syncState === 'saved' ? '시트 저장 확인됨' : '시트 연결됨');
+    if (box) { box.hidden = !text; box.textContent = text; box.className = 'save-status ' + cls; }
   }
 
   // ───────────────────────── 화면: 시작(학번 입력)
@@ -414,6 +428,7 @@
     queueSubmission(record, items);
     refreshChrome();
     renderResult(record, items, justUnlocked);
+    renderSync();
   }
 
   function renderResult(r, items, justUnlocked) {
@@ -447,6 +462,7 @@
         '<p class="score"><b>' + r.score + '</b><span>/ 100점</span></p>' +
         '<p class="muted">1차 정답 ' + r.first + '개 · 2차 정답 ' + r.second + '개 · 오답 ' + (items.length - r.first - r.second) + '개</p>' +
         unlockMsg +
+        '<p id="save-status" class="save-status" hidden></p>' +
         '<div class="actions"><button class="btn ' + (justUnlocked ? '' : 'primary') + '" id="again">새 문항으로 다시 풀기</button>' +
         (state.unlocked && !justUnlocked ? '<button class="btn" id="to-summary">제재 요약 보기</button>' : '') + '</div>' +
       '</section>' +
@@ -522,28 +538,73 @@
   }
 
   var flushing = false;
+  var retryTimer = null;
+  var retries = 0;
   function flushQueue() {
     if (!CFG.SHEET_WEBAPP_URL || flushing) return;
     var queue = load(KEY_QUEUE, []);
     if (!queue.length) { renderSync(); return; }
     flushing = true;
+    if (syncState !== 'failed') syncState = 'sending';
+    renderSync();
     var payload = queue[0];
-    // Apps Script 웹 앱은 CORS 응답을 주지 않으므로 no-cors + text/plain 으로 보낸다.
-    // 응답 내용은 읽을 수 없고, 네트워크 오류일 때만 실패로 보고 대기열에 남겨 둔다.
+    // Apps Script 웹 앱은 CORS 응답을 주지 않으므로 no-cors + text/plain 으로 보낸다(응답 내용은 읽을 수 없음).
+    // 그래서 보낸 뒤 JSONP로 '정말 저장됐는지'를 따로 확인하고, 확인될 때만 대기열에서 뺀다.
+    // 같은 제출을 다시 보내도 시트 쪽에서 제출 ID로 중복을 거른다.
     fetch(CFG.SHEET_WEBAPP_URL, {
       method: 'POST',
       mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
     }).then(function () {
-      var q = load(KEY_QUEUE, []).filter(function (p) { return p.submissionId !== payload.submissionId; });
-      save(KEY_QUEUE, q);
+      return confirmSaved(payload.submissionId);
+    }, function () {
+      return false;
+    }).then(function (saved) {
       flushing = false;
-      renderSync();
-      if (q.length) flushQueue();
-    }).catch(function () {
-      flushing = false;
-      renderSync();
+      if (saved) {
+        var q = load(KEY_QUEUE, []).filter(function (p) { return p.submissionId !== payload.submissionId; });
+        save(KEY_QUEUE, q);
+        syncState = 'saved';
+        retries = 0;
+        renderSync();
+        if (q.length) flushQueue();
+      } else {
+        syncState = 'failed';
+        renderSync();
+        scheduleRetry();
+      }
+    });
+  }
+
+  function scheduleRetry() {
+    if (retryTimer || retries >= 10) return;
+    retries++;
+    retryTimer = setTimeout(function () { retryTimer = null; flushQueue(); }, Math.min(60000, 5000 * retries));
+  }
+
+  // JSONP: <script>로 확인 요청을 보내 Apps Script의 응답을 읽는다.
+  function confirmSaved(id) {
+    return new Promise(function (resolve) {
+      var cb = 'quizSaved_' + Math.random().toString(36).slice(2);
+      var el = document.createElement('script');
+      var done = false;
+      var timer = setTimeout(function () { finish(false); }, 20000);
+      function finish(v) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window[cb] = function () {}; // 늦게 도착한 응답이 오류를 내지 않도록
+        el.remove();
+        resolve(v);
+      }
+      window[cb] = function (res) { finish(!!(res && res.ok && res.saved)); };
+      el.onerror = function () { finish(false); };
+      // 응답이 콜백 호출이 아니면(옛 서버, 오류 페이지 등) 불러온 즉시 실패로 본다.
+      el.onload = function () { finish(false); };
+      el.src = CFG.SHEET_WEBAPP_URL + '?check=' + encodeURIComponent(id) +
+        '&token=' + encodeURIComponent(CFG.SHEET_TOKEN || '') + '&callback=' + cb;
+      document.head.appendChild(el);
     });
   }
 

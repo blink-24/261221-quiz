@@ -235,6 +235,12 @@ input:disabled { background: #f3f1ec; color: var(--ink-2); }
 .concepts dd { margin: 4px 0 0; color: var(--ink-2); }
 .summary .card > p + p { margin-top: 8px; }
 
+/* 시트 저장 상태 */
+.save-status { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14.5px; }
+.save-status.is-sending { background: #eef1f4; color: var(--ink-2); }
+.save-status.is-saved { background: var(--right-soft); color: var(--right); }
+.save-status.is-failed { background: var(--wrong-soft); color: var(--wrong); font-weight: 600; }
+
 /* 바닥글 */
 .site-foot {
   display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center;
