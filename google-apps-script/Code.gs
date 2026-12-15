@@ -33,9 +33,28 @@ function setup() {
   getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS, ITEM_DATE_COLS);
 }
 
-/** 연결 확인용: 웹 앱 URL을 브라우저로 열면 {"ok":true} 가 보인다. */
-function doGet() {
+/**
+ * GET 요청
+ * - 주소만 열면 연결 확인용 {"ok":true,...}
+ * - ?check=제출ID&token=…&callback=함수명 : 퀴즈 화면이 '실제로 저장됐는지' 확인할 때 쓴다(JSONP).
+ */
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.check) return jsonp_(p.callback, checkSaved_(p));
   return json_({ ok: true, message: 'quiz endpoint alive' });
+}
+
+function checkSaved_(p) {
+  if (TOKEN && p.token !== TOKEN) return { ok: false, error: 'invalid token' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000); // 저장 중인 요청이 끝난 뒤에 확인한다.
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_ROUNDS);
+    var found = sheet && sheet.getRange('B:B').createTextFinder(String(p.check)).matchEntireCell(true).findNext();
+    return { ok: true, saved: !!found };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function doPost(e) {
@@ -60,12 +79,7 @@ function doPost(e) {
     if (dup) { console.log('중복 제출이라 건너뜀: ' + data.submissionId); return json_({ ok: true, duplicate: true }); }
 
     var now = new Date();
-    rounds.appendRow([
-      now, data.submissionId, safe_(data.studentId), safe_(data.studentName), num_(data.round),
-      num_(data.score), num_(data.correct), num_(data.firstTry), num_(data.secondTry),
-      data.unlocked ? 'O' : 'X', safe_(data.unlockReason), date_(data.startedAt), date_(data.finishedAt)
-    ]);
-
+    // 문항기록을 먼저 쓰고, 회차기록 한 줄을 마지막에 쓴다. 회차기록에 제출 ID가 있으면 '저장 완료'로 본다.
     var items = Array.isArray(data.items) ? data.items : [];
     if (items.length) {
       var sheet = getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS, ITEM_DATE_COLS);
@@ -82,6 +96,12 @@ function doPost(e) {
       if (extra > 0) sheet.insertRowsAfter(sheet.getMaxRows(), extra);
       sheet.getRange(start, 1, rows.length, ITEM_HEADERS.length).setValues(rows);
     }
+    rounds.appendRow([
+      now, data.submissionId, safe_(data.studentId), safe_(data.studentName), num_(data.round),
+      num_(data.score), num_(data.correct), num_(data.firstTry), num_(data.secondTry),
+      data.unlocked ? 'O' : 'X', safe_(data.unlockReason), date_(data.startedAt), date_(data.finishedAt)
+    ]);
+
     console.log('저장: 학번 ' + data.studentId + ', ' + data.round + '회차, ' + data.score + '점');
     return json_({ ok: true });
   } catch (err) {
@@ -139,6 +159,12 @@ function date_(v) {
 function num_(v) {
   var n = Number(v);
   return isFinite(n) ? n : '';
+}
+
+function jsonp_(cb, obj) {
+  if (!/^[A-Za-z_$][\w$]{0,63}$/.test(cb || '')) return json_(obj);
+  return ContentService.createTextOutput(cb + '(' + JSON.stringify(obj) + ');')
+    .setMimeType(ContentService.MimeType.JAVASCRIPT);
 }
 
 function json_(obj) {
