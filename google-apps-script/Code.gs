@@ -43,15 +43,21 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     var data = JSON.parse(e.postData.contents);
-    if (TOKEN && data.token !== TOKEN) return json_({ ok: false, error: 'invalid token' });
-    if (!data.submissionId || !data.studentId) return json_({ ok: false, error: 'missing fields' });
+    if (TOKEN && data.token !== TOKEN) {
+      console.warn('거부: 토큰 불일치 (config.js의 SHEET_TOKEN과 이 파일의 TOKEN이 같은지 확인)');
+      return json_({ ok: false, error: 'invalid token' });
+    }
+    if (!data.submissionId || !data.studentId) {
+      console.warn('거부: 필수 항목 없음');
+      return json_({ ok: false, error: 'missing fields' });
+    }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var rounds = getSheet_(ss, SHEET_ROUNDS, ROUND_HEADERS, ROUND_DATE_COLS);
 
     // 같은 제출이 두 번 들어오면(재전송) 무시한다.
     var dup = rounds.getRange('B:B').createTextFinder(String(data.submissionId)).matchEntireCell(true).findNext();
-    if (dup) return json_({ ok: true, duplicate: true });
+    if (dup) { console.log('중복 제출이라 건너뜀: ' + data.submissionId); return json_({ ok: true, duplicate: true }); }
 
     var now = new Date();
     rounds.appendRow([
@@ -76,12 +82,30 @@ function doPost(e) {
       if (extra > 0) sheet.insertRowsAfter(sheet.getMaxRows(), extra);
       sheet.getRange(start, 1, rows.length, ITEM_HEADERS.length).setValues(rows);
     }
+    console.log('저장: 학번 ' + data.studentId + ', ' + data.round + '회차, ' + data.score + '점');
     return json_({ ok: true });
   } catch (err) {
+    // 실행 기록(왼쪽 메뉴의 '실행')에서 오류 내용을 볼 수 있게 남긴다.
+    console.error('doPost 오류: ' + err + (err && err.stack ? '\n' + err.stack : ''));
     return json_({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * 점검용: 편집기에서 이 함수를 골라 실행하면 학생 제출과 같은 방식으로 시트에 한 줄을 기록하고,
+ * 결과를 실행 로그에 보여 준다(학번 00000). 배포·네트워크와 관계없이 코드만 점검할 수 있다.
+ */
+function testPost() {
+  var now = new Date().toISOString();
+  var res = doPost({ postData: { contents: JSON.stringify({
+    token: TOKEN, submissionId: 'editor-test-' + Date.now(), studentId: '00000', studentName: '편집기 테스트',
+    round: 0, score: 0, correct: 0, firstTry: 0, secondTry: 0, unlocked: false, unlockReason: '',
+    startedAt: now, finishedAt: now,
+    items: [{ no: 1, id: 'test', type: '점검', section: '-', page: '-', result: '-', answer1: '1/2', answer2: '', correctAnswer: '-' }]
+  }) } });
+  console.log('결과: ' + res.getContent());
 }
 
 function getSheet_(ss, name, headers, dateCols) {
