@@ -8,7 +8,7 @@
  */
 
 // js/config.js 의 SHEET_TOKEN 과 같은 값(비워 두면 검사하지 않음)
-var TOKEN = '';
+var TOKEN = 'q1221-0b23f5199cb6';
 
 var SHEET_ROUNDS = '회차기록';
 var SHEET_ITEMS = '문항기록';
