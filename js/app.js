@@ -1,0 +1,573 @@
+(function () {
+  'use strict';
+
+  var CFG = window.QUIZ_CONFIG;
+  var BANK = window.QUESTION_BANK;
+  var BY_ID = {};
+  BANK.forEach(function (q) { BY_ID[q.id] = q; });
+
+  var TYPE_LABEL = { blank: '빈칸 채우기', ox: 'OX', mc: '객관식' };
+  var KEY_LAST = CFG.STORAGE_PREFIX + ':last';
+  var KEY_QUEUE = CFG.STORAGE_PREFIX + ':queue';
+
+  var state = null; // 현재 학생의 기록
+
+  // ───────────────────────── 유틸
+  function $(sel) { return document.querySelector(sel); }
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function shuffle(arr) {
+    var a = arr.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function range(n) { var a = []; for (var i = 0; i < n; i++) a.push(i); return a; }
+  function pageNum(q) { var m = /\d+/.exec(q.page); return m ? Number(m[0]) : 0; }
+  function nowIso() { return new Date().toISOString(); }
+  function uid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+  function load(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch (e) { return fallback; }
+  }
+  function save(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* 저장 공간 부족 등 */ }
+  }
+  function studentKey(id) { return CFG.STORAGE_PREFIX + ':student:' + id; }
+  function persist() { if (state) save(studentKey(state.id), state); }
+
+  // ───────────────────────── 채점
+  function norm(s) {
+    return String(s).normalize('NFC')
+      .replace(/[\s '"‘’“”`.,!?·()\[\]{}<>「」『』〈〉《》~\-–—…:;○]/g, '')
+      .toLowerCase();
+  }
+  var PARTICLES = ['으로', '에서', '이다', '은', '는', '이', '가', '을', '를', '에', '의', '로', '과', '와', '도', '만'];
+  function blankCorrect(input, answers) {
+    var n = norm(input);
+    if (!n) return false;
+    var targets = answers.map(norm);
+    if (targets.indexOf(n) >= 0) return true;
+    for (var i = 0; i < PARTICLES.length; i++) {
+      var p = PARTICLES[i];
+      if (n.length > p.length && n.slice(-p.length) === p && targets.indexOf(n.slice(0, -p.length)) >= 0) return true;
+    }
+    return false;
+  }
+
+  // ───────────────────────── 문항 뽑기
+  function pickRound() {
+    var n = CFG.QUESTIONS_PER_ROUND;
+    var seen = state.seen || [];
+    var avail = BANK.filter(function (q) { return seen.indexOf(q.id) < 0; });
+    if (avail.length < n) { // 문항을 다 돌았으면 처음부터 다시
+      state.seen = [];
+      avail = BANK.slice();
+    }
+    avail = shuffle(avail);
+    var picked = [];
+    var groups = {};
+    function groupsOf(q) { return q.group ? [].concat(q.group) : []; }
+    function ok(q) { return picked.indexOf(q) < 0 && groupsOf(q).every(function (g) { return !groups[g]; }); }
+    function take(q) { picked.push(q); groupsOf(q).forEach(function (g) { groups[g] = true; }); }
+    // 한 회차에 세 형식이 고루 나오도록 형식별로 하나씩 먼저 뽑는다.
+    ['blank', 'ox', 'mc'].forEach(function (t) {
+      if (picked.length >= n) return;
+      for (var i = 0; i < avail.length; i++) {
+        if (avail[i].type === t && ok(avail[i])) { take(avail[i]); return; }
+      }
+    });
+    for (var i = 0; i < avail.length && picked.length < n; i++) if (ok(avail[i])) take(avail[i]);
+    for (var k = 0; k < avail.length && picked.length < n; k++) if (picked.indexOf(avail[k]) < 0) take(avail[k]);
+    picked.sort(function (a, b) { return pageNum(a) - pageNum(b); });
+    return picked;
+  }
+
+  function startRound() {
+    var qs = pickRound();
+    var perm = {};
+    qs.forEach(function (q) {
+      if (q.type === 'mc') perm[q.id] = shuffle(range(q.options.length));
+      if (q.type === 'ox' && q.retry) perm[q.id + ':retry'] = shuffle(range(q.retry.options.length));
+    });
+    state.current = {
+      submissionId: uid(),
+      round: state.rounds.length + 1,
+      startedAt: nowIso(),
+      qids: qs.map(function (q) { return q.id; }),
+      perm: perm,
+      idx: 0,
+      items: qs.map(function (q) { return { id: q.id, tries: [], status: null }; })
+    };
+    qs.forEach(function (q) { if (state.seen.indexOf(q.id) < 0) state.seen.push(q.id); });
+    persist();
+    renderQuiz();
+  }
+
+  // ───────────────────────── 탭2 열림
+  function correctCount(items) {
+    return items.filter(function (it) {
+      return it.status === 'first' || (CFG.COUNT_SECOND_TRY_AS_CORRECT && it.status === 'second');
+    }).length;
+  }
+  function bestCorrect() {
+    return state.rounds.reduce(function (m, r) { return Math.max(m, r.correct); }, 0);
+  }
+  function checkUnlock(lastCorrect) {
+    if (state.unlocked) return false;
+    if (lastCorrect >= CFG.UNLOCK_MIN_CORRECT) {
+      state.unlocked = true; state.unlockReason = CFG.UNLOCK_MIN_CORRECT + '문항 이상 정답';
+    } else if (state.rounds.length >= CFG.UNLOCK_AFTER_ROUNDS) {
+      state.unlocked = true; state.unlockReason = CFG.UNLOCK_AFTER_ROUNDS + '회차 완료';
+    }
+    if (state.unlocked) { state.unlockedAt = nowIso(); return true; }
+    return false;
+  }
+
+  // ───────────────────────── 화면: 공통
+  function setTab(name) {
+    if (name === 'summary' && !(state && state.unlocked)) name = 'summary-locked';
+    document.querySelectorAll('.tab').forEach(function (b) {
+      var on = (b.dataset.tab === 'quiz' && name === 'quiz') || (b.dataset.tab === 'summary' && name !== 'quiz');
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('#panel-quiz').hidden = name !== 'quiz';
+    $('#panel-summary').hidden = name === 'quiz';
+    if (name === 'summary') renderSummary();
+    if (name === 'summary-locked') renderLocked();
+    window.scrollTo(0, 0);
+  }
+
+  function refreshChrome() {
+    var tab2 = $('#tab-summary');
+    var unlocked = !!(state && state.unlocked);
+    tab2.classList.toggle('is-locked', !unlocked);
+    $('#tab-summary-icon').textContent = unlocked ? '' : '🔒';
+    var bar = $('#statusbar');
+    if (!state) { bar.hidden = true; return; }
+    bar.hidden = false;
+    var who = '학번 ' + state.id + (state.name ? ' · ' + state.name : '');
+    var done = state.rounds.length;
+    var progress = unlocked
+      ? '제재 요약 열림'
+      : '요약까지: 한 회차 ' + CFG.UNLOCK_MIN_CORRECT + '문항 정답(최고 ' + bestCorrect() + '개) 또는 ' +
+        CFG.UNLOCK_AFTER_ROUNDS + '회차 완료(' + Math.min(done, CFG.UNLOCK_AFTER_ROUNDS) + '/' + CFG.UNLOCK_AFTER_ROUNDS + ')';
+    $('#status-who').textContent = who;
+    $('#status-progress').textContent = progress;
+    renderSync();
+  }
+
+  function renderSync() {
+    var el = $('#sync');
+    if (!CFG.SHEET_WEBAPP_URL) { el.textContent = '기록 저장: 이 기기에만'; return; }
+    var q = load(KEY_QUEUE, []);
+    el.textContent = q.length ? '시트 전송 대기 ' + q.length + '건' : '시트 연결됨';
+  }
+
+  // ───────────────────────── 화면: 시작(학번 입력)
+  function renderLogin() {
+    var p = $('#panel-quiz');
+    p.innerHTML =
+      '<section class="card intro">' +
+        '<h2>이렇게 풀어요</h2>' +
+        '<ol class="rules">' +
+          '<li>한 회차에 <b>' + CFG.QUESTIONS_PER_ROUND + '문항</b>이 무작위로 나와요. 빈칸 채우기·OX·객관식이 섞여 있어요.</li>' +
+          '<li>문항마다 <b>기회는 두 번</b>. 처음에 틀리면 원문(쪽수)을 근거로 한 힌트가 나와요.</li>' +
+          '<li>1차 정답 ' + CFG.POINTS_FIRST_TRY + '점, 2차 정답 ' + CFG.POINTS_SECOND_TRY + '점으로 <b>100점 만점</b> 환산해요.</li>' +
+          '<li>다시 풀면 <b>새 문항 ' + CFG.QUESTIONS_PER_ROUND + '개</b>가 나와요.</li>' +
+          '<li>한 회차에 <b>' + CFG.UNLOCK_MIN_CORRECT + '문항 이상</b> 맞히거나, <b>' + CFG.UNLOCK_AFTER_ROUNDS +
+            '회차</b>를 끝까지 풀면 ‘제재 요약’ 탭이 열려요.</li>' +
+        '</ol>' +
+        '<form id="login" class="login" autocomplete="off" novalidate>' +
+          '<label for="sid">학번</label>' +
+          '<input id="sid" inputmode="numeric" placeholder="' + esc(CFG.STUDENT_ID_PLACEHOLDER) + '" required>' +
+          (CFG.ASK_NAME ? '<label for="sname">이름</label><input id="sname" placeholder="이름">' : '') +
+          '<p class="form-msg" id="login-msg" role="alert"></p>' +
+          '<button class="btn primary" type="submit">시작하기</button>' +
+        '</form>' +
+        (CFG.SHEET_WEBAPP_URL
+          ? '<p class="fine">학번과 풀이 결과는 선생님의 구글 스프레드시트로 전송됩니다.</p>'
+          : '<p class="fine">풀이 기록은 이 기기의 브라우저에만 저장됩니다.</p>') +
+      '</section>';
+    var last = load(KEY_LAST, null);
+    if (last) $('#sid').value = last;
+    $('#login').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var id = $('#sid').value.trim();
+      var name = CFG.ASK_NAME ? $('#sname').value.trim() : '';
+      if (!new RegExp(CFG.STUDENT_ID_PATTERN).test(id)) {
+        $('#login-msg').textContent = '학번을 확인해 주세요. (' + CFG.STUDENT_ID_PLACEHOLDER + ')';
+        return;
+      }
+      if (CFG.ASK_NAME && !name) { $('#login-msg').textContent = '이름을 입력해 주세요.'; return; }
+      login(id, name);
+    });
+  }
+
+  function login(id, name) {
+    save(KEY_LAST, id);
+    state = load(studentKey(id), null) || { id: id, name: '', rounds: [], seen: [], unlocked: false, current: null };
+    if (name) state.name = name;
+    persist();
+    refreshChrome();
+    if (state.current) renderQuiz();
+    else renderHome();
+  }
+
+  function logout() {
+    state = null;
+    refreshChrome();
+    setTab('quiz');
+    renderLogin();
+  }
+
+  // ───────────────────────── 화면: 회차 시작 전
+  function renderHome() {
+    var p = $('#panel-quiz');
+    var n = state.rounds.length;
+    var history = n
+      ? '<ul class="history">' + state.rounds.slice().reverse().map(function (r) {
+          return '<li><span>' + r.round + '회차</span><b>' + r.score + '점</b><span>' + r.correct + '/' + CFG.QUESTIONS_PER_ROUND + ' 정답</span></li>';
+        }).join('') + '</ul>'
+      : '';
+    p.innerHTML =
+      '<section class="card center">' +
+        '<p class="eyebrow">' + (n ? n + '회차까지 풀었어요' : '첫 회차') + '</p>' +
+        '<h2>' + (n + 1) + '회차 퀴즈를 시작할까요?</h2>' +
+        '<p class="muted">문항 은행 ' + BANK.length + '개 중 아직 풀지 않은 문항에서 ' + CFG.QUESTIONS_PER_ROUND + '개가 나와요.</p>' +
+        '<button class="btn primary" id="go">' + (n ? '새 문항으로 풀기' : '시작하기') + '</button>' +
+        history +
+      '</section>';
+    $('#go').addEventListener('click', startRound);
+  }
+
+  // ───────────────────────── 화면: 문항
+  function promptHtml(text) {
+    return esc(text).replace(/___/g, '<span class="blank" aria-label="빈칸"></span>');
+  }
+
+  function renderQuiz() {
+    var cur = state.current;
+    if (cur.idx >= cur.qids.length) return finishRound();
+    var q = BY_ID[cur.qids[cur.idx]];
+    var item = cur.items[cur.idx];
+    var tryNo = item.tries.length; // 0: 1차, 1: 2차
+    var finished = item.status !== null;
+    var p = $('#panel-quiz');
+
+    var dots = cur.items.map(function (it, i) {
+      var cls = it.status ? 'dot is-' + it.status : (i === cur.idx ? 'dot is-now' : 'dot');
+      return '<span class="' + cls + '"></span>';
+    }).join('');
+
+    var firstWrong = tryNo >= 1 && item.status !== 'first';
+    var useRetry = q.type === 'ox' && firstWrong && !!q.retry;
+    var body = '';
+    if (useRetry) {
+      body += '<p class="prompt prompt-orig">' + promptHtml(q.prompt) + ' <span class="ox-mine">내 답: ' + esc(item.tries[0]) + ' ✗</span></p>';
+      body += hintHtml(q);
+      body += '<p class="retry-label">두 번째 기회</p>';
+      body += '<p class="prompt">' + esc(q.retry.prompt) + '</p>';
+      body += optionsHtml(q.retry.options, cur.perm[q.id + ':retry'], item, finished, q.retry.answer, true);
+    } else {
+      body += '<p class="prompt">' + promptHtml(q.prompt) + '</p>';
+      if (q.type === 'blank') {
+        body +=
+          '<form id="blank-form" class="blank-form" autocomplete="off">' +
+            '<input id="blank-input" placeholder="빈칸에 들어갈 말" ' + (finished ? 'disabled' : '') + ' aria-label="답 입력">' +
+            (finished ? '' : '<button class="btn primary" type="submit">확인</button>') +
+          '</form>';
+      } else if (q.type === 'ox') {
+        body += '<div class="ox">' + ['O', 'X'].map(function (v) {
+          var chosen = item.tries.indexOf(v) >= 0;
+          var cls = 'ox-btn' + (chosen ? (v === q.answer ? ' is-right' : ' is-wrong') : '');
+          if (finished && v === q.answer) cls += ' is-right';
+          return '<button class="' + cls + '" data-val="' + v + '" ' + (finished || chosen ? 'disabled' : '') + '>' + v + '</button>';
+        }).join('') + '</div>';
+      } else {
+        body += optionsHtml(q.options, cur.perm[q.id], item, finished, q.answer, false);
+      }
+    }
+
+    p.innerHTML =
+      '<div class="quiz-top"><span>' + cur.round + '회차 · ' + (cur.idx + 1) + ' / ' + cur.qids.length + '</span><span class="dots">' + dots + '</span></div>' +
+      '<section class="card question">' +
+        '<div class="q-meta"><span class="badge badge-' + q.type + '">' + TYPE_LABEL[q.type] + '</span>' +
+          '<span class="q-section">〈' + esc(q.section) + '〉 ' + esc(q.page) + '</span></div>' +
+        body +
+        '<div id="feedback">' + feedbackHtml(q, item) + '</div>' +
+        (finished ? '<button class="btn primary next" id="next">' + (cur.idx + 1 < cur.qids.length ? '다음 문제' : '결과 보기') + '</button>' : '') +
+      '</section>';
+
+    // 이벤트
+    if (!finished) {
+      if (q.type === 'blank') {
+        var input = $('#blank-input');
+        input.focus();
+        $('#blank-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var v = input.value.trim();
+          if (!v) { input.focus(); return; }
+          submit(q, item, v, blankCorrect(v, q.answers));
+        });
+      } else if (q.type === 'ox' && !useRetry) {
+        document.querySelectorAll('.ox-btn').forEach(function (b) {
+          b.addEventListener('click', function () { submit(q, item, b.dataset.val, b.dataset.val === q.answer); });
+        });
+      } else {
+        var ans = useRetry ? q.retry.answer : q.answer;
+        document.querySelectorAll('.opt').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var orig = Number(b.dataset.orig);
+            var tag = useRetry ? 'retry:' + orig : 'opt:' + orig;
+            submit(q, item, tag, orig === ans);
+          });
+        });
+      }
+    } else {
+      $('#next').addEventListener('click', function () {
+        cur.idx++;
+        persist();
+        renderQuiz();
+      });
+      $('#next').focus();
+    }
+  }
+
+  function optionsHtml(options, perm, item, finished, answer, isRetry) {
+    var prefix = isRetry ? 'retry:' : 'opt:';
+    return '<ol class="opts">' + perm.map(function (orig, i) {
+      var chosen = item.tries.indexOf(prefix + orig) >= 0;
+      var cls = 'opt';
+      if (chosen) cls += orig === answer ? ' is-right' : ' is-wrong';
+      if (finished && orig === answer) cls += ' is-right';
+      return '<li><button class="' + cls + '" data-orig="' + orig + '" ' + (finished || chosen ? 'disabled' : '') + '>' +
+        '<span class="opt-no">' + '①②③④⑤⑥'.charAt(i) + '</span><span>' + esc(options[orig]) + '</span></button></li>';
+    }).join('') + '</ol>';
+  }
+
+  function correctAnswerText(q) {
+    if (q.type === 'blank') return q.answers[0];
+    if (q.type === 'mc') return q.options[q.answer];
+    return q.answer + (q.retry ? ' — ' + q.retry.options[q.retry.answer] : '');
+  }
+
+  function feedbackHtml(q, item) {
+    var tryNo = item.tries.length;
+    if (item.status === 'first' || item.status === 'second') {
+      return '<div class="fb fb-right"><p class="fb-title">' + (item.status === 'first' ? '정답이에요! +' + CFG.POINTS_FIRST_TRY + '점' : '두 번째에 맞혔어요! +' + CFG.POINTS_SECOND_TRY + '점') + '</p>' +
+        (q.type === 'blank' ? '<p>정답: <b>' + esc(q.answers[0]) + '</b></p>' : '') +
+        (q.explain ? '<p>' + esc(q.explain) + '</p>' : '') + '</div>';
+    }
+    if (item.status === 'wrong') {
+      return '<div class="fb fb-wrong"><p class="fb-title">아쉬워요. 정답을 확인하세요.</p>' +
+        '<p>정답: <b>' + esc(correctAnswerText(q)) + '</b></p>' +
+        (q.explain ? '<p>' + esc(q.explain) + '</p>' : '<p class="muted">근거: 원문 ' + esc(q.page) + '</p>') + '</div>';
+    }
+    if (tryNo === 1 && !(q.type === 'ox' && q.retry)) {
+      var mine = q.type === 'blank' ? '<p class="muted">내 답: ' + esc(item.tries[0]) + '</p>' : '';
+      return hintHtml(q, mine);
+    }
+    return '';
+  }
+
+  function hintHtml(q, extra) {
+    return '<div class="fb fb-hint"><p class="fb-title">한 번 더! 원문 힌트</p>' + (extra || '') + '<p>' + esc(q.hint) + '</p></div>';
+  }
+
+  function submit(q, item, answer, correct) {
+    item.tries.push(answer);
+    var tryNo = item.tries.length;
+    if (correct) item.status = tryNo === 1 ? 'first' : 'second';
+    else if (tryNo >= CFG.ATTEMPTS_PER_QUESTION) item.status = 'wrong';
+    persist();
+    renderQuiz();
+  }
+
+  // ───────────────────────── 회차 끝
+  function finishRound() {
+    var cur = state.current;
+    var first = cur.items.filter(function (i) { return i.status === 'first'; }).length;
+    var second = cur.items.filter(function (i) { return i.status === 'second'; }).length;
+    var raw = first * CFG.POINTS_FIRST_TRY + second * CFG.POINTS_SECOND_TRY;
+    var max = cur.items.length * CFG.POINTS_FIRST_TRY;
+    var score = Math.round(raw / max * 100);
+    var correct = correctCount(cur.items);
+    var record = {
+      round: cur.round, score: score, correct: correct, first: first, second: second,
+      startedAt: cur.startedAt, finishedAt: nowIso(), submissionId: cur.submissionId
+    };
+    state.rounds.push(record);
+    var justUnlocked = checkUnlock(correct);
+    var items = cur.items;
+    state.current = null;
+    persist();
+    queueSubmission(record, items);
+    refreshChrome();
+    renderResult(record, items, justUnlocked);
+  }
+
+  function renderResult(r, items, justUnlocked) {
+    var p = $('#panel-quiz');
+    var rows = items.map(function (it, i) {
+      var q = BY_ID[it.id];
+      var label = it.status === 'first' ? '1차 정답' : it.status === 'second' ? '2차 정답' : '오답';
+      var mine = it.tries.map(function (t) { return answerLabel(q, t); }).join(' → ');
+      return '<li class="res res-' + it.status + '">' +
+        '<div class="res-head"><span class="res-no">' + (i + 1) + '</span><span class="badge badge-' + q.type + '">' + TYPE_LABEL[q.type] + '</span>' +
+          '<span class="res-status">' + label + '</span></div>' +
+        '<p class="res-prompt">' + promptHtml(q.prompt) + '</p>' +
+        '<p class="res-ans">내 답: ' + esc(mine) + '</p>' +
+        (it.status !== 'first' ? '<p class="res-ans">정답: <b>' + esc(correctAnswerText(q)) + '</b> <span class="muted">(원문 ' + esc(q.page) + ')</span></p>' : '') +
+      '</li>';
+    }).join('');
+
+    var unlockMsg = '';
+    if (justUnlocked) {
+      unlockMsg = '<div class="unlock-msg"><p><b>‘제재 요약’ 탭이 열렸어요!</b> (' + esc(state.unlockReason) + ')</p>' +
+        '<button class="btn primary" id="to-summary">제재 요약 보러 가기</button></div>';
+    } else if (!state.unlocked) {
+      var left = CFG.UNLOCK_AFTER_ROUNDS - state.rounds.length;
+      unlockMsg = '<p class="muted center">한 회차에 ' + CFG.UNLOCK_MIN_CORRECT + '문항 이상 맞히면 ‘제재 요약’이 열려요.' +
+        (left > 0 ? ' (또는 ' + left + '회차 더 풀면 열려요)' : '') + '</p>';
+    }
+
+    p.innerHTML =
+      '<section class="card center result">' +
+        '<p class="eyebrow">' + r.round + '회차 결과</p>' +
+        '<p class="score"><b>' + r.score + '</b><span>/ 100점</span></p>' +
+        '<p class="muted">1차 정답 ' + r.first + '개 · 2차 정답 ' + r.second + '개 · 오답 ' + (items.length - r.first - r.second) + '개</p>' +
+        unlockMsg +
+        '<div class="actions"><button class="btn ' + (justUnlocked ? '' : 'primary') + '" id="again">새 문항으로 다시 풀기</button>' +
+        (state.unlocked && !justUnlocked ? '<button class="btn" id="to-summary">제재 요약 보기</button>' : '') + '</div>' +
+      '</section>' +
+      '<section class="card"><h3>문항별 확인</h3><ol class="results">' + rows + '</ol></section>';
+    $('#again').addEventListener('click', startRound);
+    var ts = $('#to-summary');
+    if (ts) ts.addEventListener('click', function () { setTab('summary'); });
+    window.scrollTo(0, 0);
+  }
+
+  function answerLabel(q, t) {
+    if (t.indexOf('opt:') === 0) return q.options[Number(t.slice(4))];
+    if (t.indexOf('retry:') === 0) return q.retry.options[Number(t.slice(6))];
+    return t;
+  }
+
+  // ───────────────────────── 탭2
+  function renderSummary() {
+    var panel = $('#panel-summary');
+    panel.innerHTML = '';
+    panel.appendChild(document.getElementById('summary-template').content.cloneNode(true));
+  }
+
+  function renderLocked() {
+    var panel = $('#panel-summary');
+    var msg;
+    if (!state) {
+      msg = '<p>먼저 ‘퀴즈’ 탭에서 학번을 입력하고 퀴즈를 풀어 주세요.</p>';
+    } else {
+      msg = '<ul class="lock-cond">' +
+        '<li>한 회차에서 <b>' + CFG.UNLOCK_MIN_CORRECT + '문항 이상</b> 맞히기 <span class="muted">(지금까지 최고 ' + bestCorrect() + '개)</span></li>' +
+        '<li>또는 퀴즈를 <b>' + CFG.UNLOCK_AFTER_ROUNDS + '회차</b>까지 끝까지 풀기 <span class="muted">(' + state.rounds.length + '회차 완료)</span></li>' +
+      '</ul>';
+    }
+    panel.innerHTML =
+      '<section class="card center locked"><p class="lock-icon" aria-hidden="true">🔒</p><h2>아직 잠겨 있어요</h2>' + msg +
+      '<button class="btn primary" id="back-quiz">퀴즈 풀러 가기</button></section>';
+    $('#back-quiz').addEventListener('click', function () { setTab('quiz'); });
+  }
+
+  // ───────────────────────── 구글 스프레드시트 전송
+  function queueSubmission(record, items) {
+    if (!CFG.SHEET_WEBAPP_URL) return;
+    var payload = {
+      token: CFG.SHEET_TOKEN,
+      submissionId: record.submissionId,
+      studentId: state.id,
+      studentName: state.name || '',
+      round: record.round,
+      score: record.score,
+      correct: record.correct,
+      firstTry: record.first,
+      secondTry: record.second,
+      unlocked: !!state.unlocked,
+      unlockReason: state.unlockReason || '',
+      startedAt: record.startedAt,
+      finishedAt: record.finishedAt,
+      items: items.map(function (it, i) {
+        var q = BY_ID[it.id];
+        return {
+          no: i + 1, id: q.id, type: TYPE_LABEL[q.type], section: q.section, page: q.page,
+          result: it.status === 'first' ? '1차 정답' : it.status === 'second' ? '2차 정답' : '오답',
+          answer1: it.tries[0] ? answerLabel(q, it.tries[0]) : '',
+          answer2: it.tries[1] ? answerLabel(q, it.tries[1]) : '',
+          correctAnswer: correctAnswerText(q)
+        };
+      })
+    };
+    var queue = load(KEY_QUEUE, []);
+    queue.push(payload);
+    save(KEY_QUEUE, queue);
+    flushQueue();
+  }
+
+  var flushing = false;
+  function flushQueue() {
+    if (!CFG.SHEET_WEBAPP_URL || flushing) return;
+    var queue = load(KEY_QUEUE, []);
+    if (!queue.length) { renderSync(); return; }
+    flushing = true;
+    var payload = queue[0];
+    // Apps Script 웹 앱은 CORS 응답을 주지 않으므로 no-cors + text/plain 으로 보낸다.
+    // 응답 내용은 읽을 수 없고, 네트워크 오류일 때만 실패로 보고 대기열에 남겨 둔다.
+    fetch(CFG.SHEET_WEBAPP_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    }).then(function () {
+      var q = load(KEY_QUEUE, []).filter(function (p) { return p.submissionId !== payload.submissionId; });
+      save(KEY_QUEUE, q);
+      flushing = false;
+      renderSync();
+      if (q.length) flushQueue();
+    }).catch(function () {
+      flushing = false;
+      renderSync();
+    });
+  }
+
+  // ───────────────────────── 시작
+  function init() {
+    document.querySelectorAll('.tab').forEach(function (b) {
+      b.addEventListener('click', function () { setTab(b.dataset.tab); });
+    });
+    $('#switch-user').addEventListener('click', function (e) { e.preventDefault(); logout(); });
+    $('#reset-me').addEventListener('click', function (e) {
+      e.preventDefault();
+      if (!state) return;
+      if (!confirm('이 기기에 저장된 학번 ' + state.id + '의 풀이 기록과 요약 열림 상태를 지울까요?\n(이미 시트로 보낸 기록은 지워지지 않습니다.)')) return;
+      localStorage.removeItem(studentKey(state.id));
+      logout();
+    });
+    window.addEventListener('online', flushQueue);
+
+    // 교실 공용 기기를 고려해 자동 로그인은 하지 않는다(마지막 학번만 미리 채워 둠).
+    // 풀던 회차는 같은 학번으로 다시 들어오면 이어서 풀 수 있다.
+    refreshChrome();
+    renderLogin();
+    flushQueue();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
