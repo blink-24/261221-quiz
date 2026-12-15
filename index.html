@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>진화하는 장애, 익숙해지지 않는 통증 — 확인 퀴즈</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-head">
+    <p class="kicker">앎에서 삶으로 · 1차시 확인 퀴즈</p>
+    <h1>진화하는 장애, 익숙해지지 않는 통증</h1>
+    <p class="byline">글: 조미경</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="탭">
+    <button class="tab is-active" role="tab" data-tab="quiz" aria-selected="true">① 퀴즈</button>
+    <button class="tab is-locked" role="tab" data-tab="summary" id="tab-summary" aria-selected="false">② 제재 요약 <span id="tab-summary-icon">🔒</span></button>
+  </nav>
+
+  <div class="statusbar" id="statusbar" hidden>
+    <span id="status-who"></span>
+    <span id="status-progress"></span>
+  </div>
+
+  <main>
+    <div id="panel-quiz" role="tabpanel"></div>
+    <div id="panel-summary" role="tabpanel" hidden></div>
+  </main>
+
+  <footer class="site-foot">
+    <span id="sync"></span>
+    <a href="#" id="switch-user">학번 바꾸기</a>
+    <a href="#" id="reset-me">이 기기 기록 지우기</a>
+  </footer>
+
+  <!-- 탭2: 제재 요약 (열림 조건을 채우면 화면에 표시됨) -->
+  <template id="summary-template">
+    <article class="summary">
+      <section class="card">
+        <p class="eyebrow">제재 정보</p>
+        <h2>「진화하는 장애, 익숙해지지 않는 통증」</h2>
+        <dl class="meta">
+          <dt>글쓴이</dt><dd>조미경 — 골형성부전증을 가진 장애여성 인권운동 활동가</dd>
+          <dt>수록</dt><dd>『어쩌면 이상한 몸』 중 ‘통증’ 부분</dd>
+          <dt>성격</dt><dd>자신의 장애·골절·통증 경험을 바탕으로, 몸을 바라보는 사회의 시선을 성찰한 글</dd>
+        </dl>
+      </section>
+
+      <section class="card theme">
+        <p class="eyebrow">한 문장으로</p>
+        <p class="theme-text">몸을 예측하고 통제할 수 있다는 ‘정상성’의 환상에서 벗어나, 장애가 있든 아프든 <b>있는 그대로의 몸이 인정되고, 불안정한 상태가 불안이 되지 않는 사회</b>를 바라는 글.</p>
+      </section>
+
+      <section class="card">
+        <p class="eyebrow">글의 흐름</p>
+        <ol class="flow">
+          <li>
+            <h3>글의 처음 <span>1~2쪽</span></h3>
+            <p>필자는 작은 충격에도 뼈가 부러지는 <b>골형성부전증</b>을 가졌다. 40년 넘게 백 번이 훨씬 넘는 골절을 겪어, 골절은 특별한 사건이 아니라 <b>일상</b>이다.</p>
+          </li>
+          <li>
+            <h3>골형성부전증? 그게 뭐예요? <span>2~4쪽</span></h3>
+            <p>비장애인 대상 강의를 ‘백 번 골절’이라는 말로 열어 사람들의 호기심을 꺼내고, 문제는 장애 자체가 아니라 <b>장애를 문제로 만드는 사회</b>라는 메시지를 전하려 한다. 하지만 동정이나 극복의 대상으로만 보는 시선도 여전하다.</p>
+            <p>어린 시절 ‘미래 없음’의 상징이던 장애는 이제 필자를 존재하게 하는 것이 되었다. 그래도 사람은 <b>하나의 정체성만으로 설명될 수 없다</b>.</p>
+          </li>
+          <li>
+            <h3>골절 변천사, 그리고 파란만장 사고사 <span>5~10쪽</span></h3>
+            <p>어릴 때는 쉴 새 없이 부러지고 빠르게 회복했고, 10대에는 깁스 없이 붙은 뼈가 휘었다는 사실을 처음 알았다. 30대 이후에는 부러진 뼈가 잘 붙지 않게 되었다.</p>
+            <p>‘골절된 상태로 지내는 것도 하나의 선택지’라는 의사의 말에서 <b>정상성의 기준이 깨지는 해방감</b>을 느끼면서도, 이전 일상으로 돌아갈 수 없다는 막막함을 함께 겪는다. 필자는 달라지는 몸에 계속 <b>적응</b>하며 살아간다.</p>
+          </li>
+          <li>
+            <h3>익숙하지만 익숙해질 수 없는 통증 <span>10~15쪽</span></h3>
+            <p>통증을 ‘잘 참는다’는 것은 아픈 티를 덜 낸다는 뜻일 뿐, 덜 아프다는 뜻이 아니다. 필자는 통증을 세 가지로 나눈다.</p>
+            <ul>
+              <li>① 골절 때의 <b>예측 불허의 통증</b> — 일상이 예고 없이 깨질 수 있다는 무력감과 불안</li>
+              <li>② 골절로 <b>변형된 몸</b> 때문에 날마다 겪는 통증 — 휘어진 다리·발목, 척추측만증</li>
+              <li>③ <b>다른 장애</b>로 이어지는 문제 — 청각장애(구화 중심 사회의 벽), 인공호흡기의 고통</li>
+            </ul>
+            <p>아픈 몸으로 일상을 지키는 일은 혼자만의 의지가 아니라 <b>이해하고 기다려 주는 관계</b>가 있어야 가능하다. 인생은 흥미진진하지만, 통증은 끝내 익숙해질 수 없다.</p>
+          </li>
+          <li>
+            <h3>장애여성인 나, 돌봄을 둘러싼 복잡한 감정들 <span>15~17쪽</span></h3>
+            <p>골절되면 모든 일상에 돌봄이 필요하지만, 필자 역시 가족과 파트너 등 많은 이를 <b>돌보며</b> 살아왔다. 장애여성을 ‘돌봄을 받는 존재’로만 보는 시선은 그들이 <b>돌봄을 수행하는 사람</b>일 수 있음을 지운다.</p>
+            <p>필자는 돌봄의 가치가 인정되고 <b>공적인 차원</b>의 돌봄 통로가 생겨, 누구도 돌봄을 받는다는 이유로 존엄성을 위축시키지 않기를 바란다.</p>
+          </li>
+          <li>
+            <h3>몸에 대한 예측과 통제, 그 환상을 넘어 <span>17~20쪽</span></h3>
+            <p>‘조심하지’라는 말은 골절을 개인의 부주의 탓으로 돌린다. 장애 없고 아프지 않은 몸만 ‘정상’으로 여기는 생각은 몸을 <b>예측하고 통제할 수 있다는 환상</b>에서 나오며, 이 환상은 의학과 자본을 만나 아픈 몸을 ‘관리에 실패한 개인의 문제’로 만든다.</p>
+            <p>필자는 아서 프랭크의 말처럼 몸의 <b>우연성</b>을 받아들이고, 불안정한 상태가 불안이 되지 않는 사회를 꿈꾸며, 장애와 <b>더불어</b> 살아갈 방법을 지혜롭게 찾고자 한다.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <p class="eyebrow">핵심 개념</p>
+        <dl class="concepts">
+          <dt>정상성 <span>9·18쪽</span></dt>
+          <dd>장애가 없고 아프지 않은 몸을 ‘정상’으로 삼는 기준. 이 기준 아래에서 장애가 있거나 아픈 몸은 ‘비정상’이 된다.</dd>
+          <dt>예측과 통제의 환상 <span>18~19쪽</span></dt>
+          <dd>몸을 미리 알고 다스릴 수 있다는 믿음. 의학 정보와 건강 상품을 통해 강화되며, 아픈 몸을 개인의 관리 실패로 만든다.</dd>
+          <dt>우연성 <span>19~20쪽</span></dt>
+          <dd>몸은 회복력이 있어도 취약하며 고장은 몸에 내재해 있다는 생각(아서 프랭크, 『몸의 증언』 인용). 예측 불가능함을 정상으로 받아들이자는 태도로 이어진다.</dd>
+          <dt>돌봄을 받는 이 / 수행하는 이 <span>15~17쪽</span></dt>
+          <dd>장애여성은 돌봄을 받기만 하는 존재가 아니라 돌봄을 수행하는 사람이기도 하다. 돌봄은 가족을 넘어 공적으로도 보장되어야 한다.</dd>
+          <dt>구화 중심 사회 <span>13~14쪽</span></dt>
+          <dd>입으로 말하는 소통을 기준으로 삼는 사회. 겉으로 드러나지 않는 청각장애인의 소외와 배제를 가린다.</dd>
+        </dl>
+      </section>
+
+      <section class="card">
+        <p class="eyebrow">제목 읽기 <span class="muted">(해석)</span></p>
+        <p><b>진화하는 장애</b> — 장애는 고정된 것이 아니라 나이와 함께 계속 변한다(“나이가 들수록 나의 장애가 진화하는 속도도 빨라져서”, 19쪽).</p>
+        <p><b>익숙해지지 않는 통증</b> — 평생 함께해 익숙하지만, 결코 익숙해질 수는 없는 아픔(“익숙해지려야 익숙해질 수 없는 것”, 15쪽).</p>
+      </section>
+    </article>
+  </template>
+
+  <script src="js/config.js"></script>
+  <script src="js/questions.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
