@@ -22,11 +22,15 @@ var ITEM_HEADERS = [
   '결과', '1차 답', '2차 답', '정답'
 ];
 
+// 날짜·시각으로 표시할 열 번호(1부터)
+var ROUND_DATE_COLS = [1, 12, 13];
+var ITEM_DATE_COLS = [1];
+
 /** 처음 한 번 실행: 시트와 머리글을 만든다. */
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  getSheet_(ss, SHEET_ROUNDS, ROUND_HEADERS);
-  getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS);
+  getSheet_(ss, SHEET_ROUNDS, ROUND_HEADERS, ROUND_DATE_COLS);
+  getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS, ITEM_DATE_COLS);
 }
 
 /** 연결 확인용: 웹 앱 URL을 브라우저로 열면 {"ok":true} 가 보인다. */
@@ -43,7 +47,7 @@ function doPost(e) {
     if (!data.submissionId || !data.studentId) return json_({ ok: false, error: 'missing fields' });
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var rounds = getSheet_(ss, SHEET_ROUNDS, ROUND_HEADERS);
+    var rounds = getSheet_(ss, SHEET_ROUNDS, ROUND_HEADERS, ROUND_DATE_COLS);
 
     // 같은 제출이 두 번 들어오면(재전송) 무시한다.
     var dup = rounds.getRange('B:B').createTextFinder(String(data.submissionId)).matchEntireCell(true).findNext();
@@ -53,12 +57,12 @@ function doPost(e) {
     rounds.appendRow([
       now, data.submissionId, safe_(data.studentId), safe_(data.studentName), num_(data.round),
       num_(data.score), num_(data.correct), num_(data.firstTry), num_(data.secondTry),
-      data.unlocked ? 'O' : 'X', safe_(data.unlockReason), safe_(data.startedAt), safe_(data.finishedAt)
+      data.unlocked ? 'O' : 'X', safe_(data.unlockReason), date_(data.startedAt), date_(data.finishedAt)
     ]);
 
     var items = Array.isArray(data.items) ? data.items : [];
     if (items.length) {
-      var sheet = getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS);
+      var sheet = getSheet_(ss, SHEET_ITEMS, ITEM_HEADERS, ITEM_DATE_COLS);
       var rows = items.map(function (it) {
         return [
           now, data.submissionId, safe_(data.studentId), num_(data.round), num_(it.no),
@@ -66,7 +70,11 @@ function doPost(e) {
           safe_(it.answer1), safe_(it.answer2), safe_(it.correctAnswer)
         ];
       });
-      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, ITEM_HEADERS.length).setValues(rows);
+      // getRange는 appendRow와 달리 행을 늘려 주지 않으므로, 시트 끝(기본 1000행)을 넘으면 먼저 행을 추가한다.
+      var start = sheet.getLastRow() + 1;
+      var extra = start + rows.length - 1 - sheet.getMaxRows();
+      if (extra > 0) sheet.insertRowsAfter(sheet.getMaxRows(), extra);
+      sheet.getRange(start, 1, rows.length, ITEM_HEADERS.length).setValues(rows);
     }
     return json_({ ok: true });
   } catch (err) {
@@ -76,20 +84,32 @@ function doPost(e) {
   }
 }
 
-function getSheet_(ss, name, headers) {
+function getSheet_(ss, name, headers, dateCols) {
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    (dateCols || []).forEach(function (c) {
+      sheet.getRange(2, c, sheet.getMaxRows() - 1, 1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
+    });
   }
   return sheet;
 }
 
-/** 학생 입력이 수식(=, +, -, @로 시작)으로 해석되지 않도록 막는다. */
+/**
+ * 글자는 글자 그대로 저장한다. 앞에 ' 를 붙이면 시트가 숫자·날짜·수식으로 바꾸지 않는다
+ * (학번 앞자리 0 보존, 답 '1/2'이 날짜로 바뀌는 것과 '=…' 수식 입력 방지).
+ */
 function safe_(v) {
   var s = v == null ? '' : String(v).slice(0, 500);
-  return /^[=+\-@]/.test(s) ? "'" + s : s;
+  return s ? "'" + s : '';
+}
+
+/** ISO 시각 문자열 → 날짜 값(스프레드시트 시간대로 표시). 읽을 수 없으면 글자로 둔다. */
+function date_(v) {
+  var d = new Date(v);
+  return v && !isNaN(d.getTime()) ? d : safe_(v);
 }
 
 function num_(v) {
