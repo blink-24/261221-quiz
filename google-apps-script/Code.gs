@@ -10,6 +10,9 @@
 // js/config.js 의 SHEET_TOKEN 과 같은 값(비워 두면 검사하지 않음)
 var TOKEN = 'q1221-0b23f5199cb6';
 
+// 배포된 코드가 이 파일인지 확인하는 표시: 웹 앱 URL을 브라우저로 열면 "version"으로 보인다.
+var VERSION = '2026-12-16b';
+
 var SHEET_ROUNDS = '회차기록';
 var SHEET_ITEMS = '문항기록';
 
@@ -41,7 +44,7 @@ function setup() {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.check) return jsonp_(p.callback, checkSaved_(p));
-  return json_({ ok: true, message: 'quiz endpoint alive' });
+  return json_({ ok: true, message: 'quiz endpoint alive', version: VERSION });
 }
 
 function checkSaved_(p) {
@@ -125,7 +128,7 @@ function testPost() {
     startedAt: now, finishedAt: now,
     items: [{ no: 1, id: 'test', type: '점검', section: '-', page: '-', result: '-', answer1: '1/2', answer2: '', correctAnswer: '-' }]
   }) } });
-  console.log('결과: ' + res.getContent());
+  console.log('코드 버전 ' + VERSION + ' / 결과: ' + res.getContent());
 }
 
 function getSheet_(ss, name, headers, dateCols) {
