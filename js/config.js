@@ -5,7 +5,7 @@ window.QUIZ_CONFIG = {
   // ── 구글 스프레드시트 연동 ──────────────────────────────
   // google-apps-script/Code.gs 를 웹 앱으로 배포한 뒤 받은 URL을 넣으세요.
   // 비워 두면 기록은 학생 기기(브라우저)에만 저장되고 시트로는 보내지 않습니다.
-  SHEET_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbzBxvGjcfShZXs4UR5AoNhN0kLU9YI86WyeD2wvyJPG5TkpZI6t9LHdfR7umYwUHUzBOQ/exec',
+  SHEET_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbzfCLeknuppNu5kHNxJOwGP_GRvfiR9GP9Ho8lJFZtiPo8pWnil03B7fMKi2Y2RT98Qdw/exec',
 
   // Code.gs 의 TOKEN 과 같은 값을 넣으세요(무작위 문자열 권장).
   // 학생 화면의 코드에 그대로 보이므로 '비밀번호'가 아니라 엉뚱한 요청을 거르는 표식입니다.
