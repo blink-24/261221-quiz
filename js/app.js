@@ -135,15 +135,18 @@
   // ───────────────────────── 화면: 공통
   function setTab(name) {
     if (name === 'summary' && !(state && state.unlocked)) name = 'summary-locked';
+    var base = name === 'summary-locked' ? 'summary' : name;
     document.querySelectorAll('.tab').forEach(function (b) {
-      var on = (b.dataset.tab === 'quiz' && name === 'quiz') || (b.dataset.tab === 'summary' && name !== 'quiz');
+      var on = b.dataset.tab === base;
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    $('#panel-quiz').hidden = name !== 'quiz';
-    $('#panel-summary').hidden = name === 'quiz';
+    $('#panel-quiz').hidden = base !== 'quiz';
+    $('#panel-summary').hidden = base !== 'summary';
+    $('#panel-roles').hidden = base !== 'roles';
     if (name === 'summary') renderSummary();
     if (name === 'summary-locked') renderLocked();
+    if (name === 'roles') renderRoles();
     window.scrollTo(0, 0);
   }
 
@@ -466,8 +469,12 @@
         '<div class="actions"><button class="btn ' + (justUnlocked ? '' : 'primary') + '" id="again">새 문항으로 다시 풀기</button>' +
         (state.unlocked && !justUnlocked ? '<button class="btn" id="to-summary">제재 요약 보기</button>' : '') + '</div>' +
       '</section>' +
+      '<section class="card next-card"><p class="eyebrow">다음 단계</p>' +
+        '<p>퀴즈를 마쳤다면 모둠 활동에서 맡을 역할을 확인하세요.</p>' +
+        '<button class="btn" id="to-roles">③ 모둠 역할 확인하기</button></section>' +
       '<section class="card"><h3>문항별 확인</h3><ol class="results">' + rows + '</ol></section>';
     $('#again').addEventListener('click', startRound);
+    $('#to-roles').addEventListener('click', function () { setTab('roles'); });
     var ts = $('#to-summary');
     if (ts) ts.addEventListener('click', function () { setTab('summary'); });
     window.scrollTo(0, 0);
@@ -501,6 +508,82 @@
       '<section class="card center locked"><p class="lock-icon" aria-hidden="true">🔒</p><h2>아직 잠겨 있어요</h2>' + msg +
       '<button class="btn primary" id="back-quiz">퀴즈 풀러 가기</button></section>';
     $('#back-quiz').addEventListener('click', function () { setTab('quiz'); });
+  }
+
+  // ───────────────────────── 탭3: 모둠 역할
+  var roleSeq = 0;
+  function renderRoles() {
+    var panel = $('#panel-roles');
+    var sid = (state && state.id) || load(KEY_LAST, '') || '';
+    var done = !!(state && state.rounds.length);
+    panel.innerHTML =
+      '<section class="card roles-intro">' +
+        '<p class="eyebrow">모둠 활동</p>' +
+        '<h2>내 모둠 역할 확인</h2>' +
+        '<p class="muted">' + (done
+          ? '퀴즈를 마쳤어요. 이제 이번 모둠 활동에서 맡을 역할을 확인하세요.'
+          : '퀴즈를 먼저 마친 뒤 확인하기를 권해요. 지금 미리 볼 수도 있어요.') + '</p>' +
+        '<form id="role-form" class="role-form" autocomplete="off" novalidate>' +
+          '<label for="role-sid">학번</label>' +
+          '<div class="role-row">' +
+            '<input id="role-sid" inputmode="numeric" placeholder="' + esc(CFG.STUDENT_ID_PLACEHOLDER) + '" value="' + esc(sid) + '">' +
+            '<button class="btn primary" type="submit">역할 확인</button>' +
+          '</div>' +
+          '<p class="form-msg" id="role-msg" role="alert"></p>' +
+        '</form>' +
+      '</section>' +
+      '<div id="role-result" aria-live="polite"></div>';
+    $('#role-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var id = $('#role-sid').value.trim();
+      if (!new RegExp(CFG.STUDENT_ID_PATTERN).test(id)) {
+        $('#role-msg').textContent = '학번을 확인해 주세요. (' + CFG.STUDENT_ID_PLACEHOLDER + ')';
+        return;
+      }
+      $('#role-msg').textContent = '';
+      lookupRole(id);
+    });
+    if (new RegExp(CFG.STUDENT_ID_PATTERN).test(sid)) lookupRole(sid);
+  }
+
+  function lookupRole(id) {
+    var seq = ++roleSeq;
+    var box = $('#role-result');
+    if (!CFG.SHEET_WEBAPP_URL) {
+      box.innerHTML = roleNote('역할 명단이 아직 연결되지 않았어요', '선생님이 역할 명단을 연결하면 여기에서 볼 수 있어요.', false);
+      return;
+    }
+    box.innerHTML = '<section class="card role-card is-loading"><p class="role-label">학번 ' + esc(id) + '</p><p class="role-wait">역할을 불러오는 중…</p></section>';
+    jsonp({ role: id }).then(function (res) {
+      if (seq !== roleSeq || !$('#role-result')) return; // 더 최근 요청이 있으면 무시
+      if (!res || !res.ok) {
+        box.innerHTML = roleNote('역할을 불러오지 못했어요', '인터넷 연결을 확인하고 다시 시도해 주세요.', true, '다시 시도');
+      } else if (!res.ready) {
+        box.innerHTML = roleNote('아직 역할이 배정되지 않았어요', '선생님이 역할을 뽑으면 여기에서 볼 수 있어요. 잠시 뒤 다시 확인해 주세요.', true);
+      } else if (!res.found) {
+        box.innerHTML = roleNote('명단에서 학번 ' + esc(id) + '을(를) 찾지 못했어요', '학번을 다시 확인해 보세요. 그래도 없으면 선생님께 알려 주세요.', false);
+      } else {
+        var roles = String(res.role).split(' · ');
+        var plain = roles.length === 1 && roles[0] === '모둠원';
+        box.innerHTML =
+          '<section class="card role-card">' +
+            '<p class="role-label">학번 ' + esc(res.id) + '</p>' +
+            '<p class="role-group">' + esc(res.group) + '</p>' +
+            '<p class="role-caption">나의 역할</p>' +
+            roles.map(function (r) { return '<p class="role-name">' + esc(r) + '</p>'; }).join('') +
+            (plain ? '<p class="role-note">따로 맡은 담당 없이 모둠원으로 활동에 함께 참여해요.</p>' : '') +
+            '<p class="role-meta">' + (res.assignedAt ? esc(res.assignedAt) + ' 배정 · ' : '') + '역할이 바뀌면 다시 확인하세요.</p>' +
+            '<button class="btn" id="role-refresh" type="button">다시 확인</button>' +
+          '</section>';
+      }
+      var again = $('#role-refresh');
+      if (again) again.addEventListener('click', function () { lookupRole(id); });
+    });
+  }
+
+  function roleNote(title, body, retry, label) {
+    return '<section class="card role-card is-empty"><h3>' + title + '</h3><p class="muted">' + body + '</p>' +
+      (retry ? '<button class="btn" id="role-refresh" type="button">' + (label || '다시 확인') + '</button>' : '') + '</section>';
   }
 
   // ───────────────────────── 구글 스프레드시트 전송
@@ -583,13 +666,14 @@
     retryTimer = setTimeout(function () { retryTimer = null; flushQueue(); }, Math.min(60000, 5000 * retries));
   }
 
-  // JSONP: <script>로 확인 요청을 보내 Apps Script의 응답을 읽는다.
-  function confirmSaved(id) {
+  // JSONP: <script>로 요청을 보내 Apps Script의 응답을 읽는다(CORS 제한을 피하는 방법).
+  // 응답이 없거나 콜백 호출이 아니면(옛 서버, 오류 페이지, 연결 끊김) null.
+  function jsonp(params) {
     return new Promise(function (resolve) {
-      var cb = 'quizSaved_' + Math.random().toString(36).slice(2);
+      var cb = 'quizCb_' + Math.random().toString(36).slice(2);
       var el = document.createElement('script');
       var done = false;
-      var timer = setTimeout(function () { finish(false); }, 20000);
+      var timer = setTimeout(function () { finish(null); }, 20000);
       function finish(v) {
         if (done) return;
         done = true;
@@ -598,14 +682,18 @@
         el.remove();
         resolve(v);
       }
-      window[cb] = function (res) { finish(!!(res && res.ok && res.saved)); };
-      el.onerror = function () { finish(false); };
-      // 응답이 콜백 호출이 아니면(옛 서버, 오류 페이지 등) 불러온 즉시 실패로 본다.
-      el.onload = function () { finish(false); };
-      el.src = CFG.SHEET_WEBAPP_URL + '?check=' + encodeURIComponent(id) +
-        '&token=' + encodeURIComponent(CFG.SHEET_TOKEN || '') + '&callback=' + cb;
+      window[cb] = function (res) { finish(res || null); };
+      el.onerror = function () { finish(null); };
+      el.onload = function () { finish(null); };
+      var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); });
+      q.push('token=' + encodeURIComponent(CFG.SHEET_TOKEN || ''), 'callback=' + cb);
+      el.src = CFG.SHEET_WEBAPP_URL + '?' + q.join('&');
       document.head.appendChild(el);
     });
+  }
+
+  function confirmSaved(id) {
+    return jsonp({ check: id }).then(function (res) { return !!(res && res.ok && res.saved); });
   }
 
   // ───────────────────────── 시작
