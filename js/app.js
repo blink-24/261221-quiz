@@ -235,6 +235,7 @@
     state = load(studentKey(id), null) || { id: id, name: '', rounds: [], seen: [], unlocked: false, current: null };
     if (name) state.name = name;
     persist();
+    prefetchRole(id); // 탭3에서 바로 볼 수 있게 역할을 미리 받아 둔다
     refreshChrome();
     if (state.current) renderQuiz();
     else renderHome();
@@ -511,7 +512,32 @@
   }
 
   // ───────────────────────── 탭3: 모둠 역할
+  // 탭1에서 학번을 넣으면 역할을 미리 받아 두고(prefetch), 탭3에서는 '확인'을 누르면
+  // 드럼롤 2초 뒤에 공개한다. 선생님이 다시 뽑았을 수 있으니 탭3을 열 때 뒤에서 새로 확인한다.
+  var DRUM_MS = 2000;
+  var roleCache = {};   // 학번 → { res, at }
+  var rolePending = {}; // 학번 → 진행 중인 요청
+  var revealed = {};    // 이번 접속에서 이미 공개한 역할(같은 역할이면 다시 두구두구 하지 않음)
   var roleSeq = 0;
+  var drumming = false;
+
+  function validId(id) { return new RegExp(CFG.STUDENT_ID_PATTERN).test(id || ''); }
+  function roleKey(res) { return [res.id, res.group, res.role, res.assignedAt].join('|'); }
+
+  function fetchRole(id) {
+    if (!CFG.SHEET_WEBAPP_URL) return Promise.resolve(null);
+    if (rolePending[id]) return rolePending[id];
+    var pr = jsonp({ role: id }).then(function (res) {
+      delete rolePending[id];
+      if (res && res.ok) roleCache[id] = { res: res, at: Date.now() };
+      return res;
+    });
+    rolePending[id] = pr;
+    return pr;
+  }
+
+  function prefetchRole(id) { if (validId(id)) fetchRole(id); }
+
   function renderRoles() {
     var panel = $('#panel-roles');
     var sid = (state && state.id) || load(KEY_LAST, '') || '';
@@ -527,7 +553,7 @@
           '<label for="role-sid">학번</label>' +
           '<div class="role-row">' +
             '<input id="role-sid" inputmode="numeric" placeholder="' + esc(CFG.STUDENT_ID_PLACEHOLDER) + '" value="' + esc(sid) + '">' +
-            '<button class="btn primary" type="submit">역할 확인</button>' +
+            '<button class="btn" type="submit">불러오기</button>' +
           '</div>' +
           '<p class="form-msg" id="role-msg" role="alert"></p>' +
         '</form>' +
@@ -536,49 +562,98 @@
     $('#role-form').addEventListener('submit', function (e) {
       e.preventDefault();
       var id = $('#role-sid').value.trim();
-      if (!new RegExp(CFG.STUDENT_ID_PATTERN).test(id)) {
+      if (!validId(id)) {
         $('#role-msg').textContent = '학번을 확인해 주세요. (' + CFG.STUDENT_ID_PLACEHOLDER + ')';
         return;
       }
       $('#role-msg').textContent = '';
-      lookupRole(id);
+      showRole(id);
     });
-    if (new RegExp(CFG.STUDENT_ID_PATTERN).test(sid)) lookupRole(sid);
+    if (validId(sid)) showRole(sid);
   }
 
-  function lookupRole(id) {
+  function showRole(id) {
     var seq = ++roleSeq;
     var box = $('#role-result');
     if (!CFG.SHEET_WEBAPP_URL) {
       box.innerHTML = roleNote('역할 명단이 아직 연결되지 않았어요', '선생님이 역할 명단을 연결하면 여기에서 볼 수 있어요.', false);
       return;
     }
+    var cached = roleCache[id];
+    if (cached) {
+      renderRoleState(id, cached.res, seq);       // 미리 받아 둔 정보로 바로 보여 주고
+      fetchRole(id).then(function (res) {         // 뒤에서 최신인지 확인
+        if (seq !== roleSeq || drumming || !res || !res.ok) return;
+        if (JSON.stringify(res) !== JSON.stringify(cached.res)) renderRoleState(id, res, seq);
+      });
+      return;
+    }
     box.innerHTML = '<section class="card role-card is-loading"><p class="role-label">학번 ' + esc(id) + '</p><p class="role-wait">역할을 불러오는 중…</p></section>';
-    jsonp({ role: id }).then(function (res) {
-      if (seq !== roleSeq || !$('#role-result')) return; // 더 최근 요청이 있으면 무시
-      if (!res || !res.ok) {
-        box.innerHTML = roleNote('역할을 불러오지 못했어요', '인터넷 연결을 확인하고 다시 시도해 주세요.', true, '다시 시도');
-      } else if (!res.ready) {
-        box.innerHTML = roleNote('아직 역할이 배정되지 않았어요', '선생님이 역할을 뽑으면 여기에서 볼 수 있어요. 잠시 뒤 다시 확인해 주세요.', true);
-      } else if (!res.found) {
-        box.innerHTML = roleNote('명단에서 학번 ' + esc(id) + '을(를) 찾지 못했어요', '학번을 다시 확인해 보세요. 그래도 없으면 선생님께 알려 주세요.', false);
-      } else {
-        var roles = String(res.role).split(' · ');
-        var plain = roles.length === 1 && roles[0] === '모둠원';
-        box.innerHTML =
-          '<section class="card role-card">' +
-            '<p class="role-label">학번 ' + esc(res.id) + '</p>' +
-            '<p class="role-group">' + esc(res.group) + '</p>' +
-            '<p class="role-caption">나의 역할</p>' +
-            roles.map(function (r) { return '<p class="role-name">' + esc(r) + '</p>'; }).join('') +
-            (plain ? '<p class="role-note">따로 맡은 담당 없이 모둠원으로 활동에 함께 참여해요.</p>' : '') +
-            '<p class="role-meta">' + (res.assignedAt ? esc(res.assignedAt) + ' 배정 · ' : '') + '역할이 바뀌면 다시 확인하세요.</p>' +
-            '<button class="btn" id="role-refresh" type="button">다시 확인</button>' +
-          '</section>';
-      }
-      var again = $('#role-refresh');
-      if (again) again.addEventListener('click', function () { lookupRole(id); });
-    });
+    fetchRole(id).then(function (res) { if (seq === roleSeq) renderRoleState(id, res, seq); });
+  }
+
+  function renderRoleState(id, res, seq, animate) {
+    var box = $('#role-result');
+    if (!box) return;
+    var retry = function () { delete roleCache[id]; showRole(id); };
+    if (!res || !res.ok) {
+      box.innerHTML = roleNote('역할을 불러오지 못했어요', '인터넷 연결을 확인하고 다시 시도해 주세요.', true, '다시 시도');
+    } else if (!res.ready) {
+      box.innerHTML = roleNote('아직 역할이 배정되지 않았어요', '선생님이 역할을 뽑으면 여기에서 볼 수 있어요. 잠시 뒤 다시 확인해 주세요.', true);
+    } else if (!res.found) {
+      box.innerHTML = roleNote('명단에서 학번 ' + esc(id) + '을(를) 찾지 못했어요', '학번을 다시 확인해 보세요. 그래도 없으면 선생님께 알려 주세요.', false);
+    } else if (revealed[roleKey(res)]) {
+      var roles = String(res.role).split(' · ');
+      var plain = roles.length === 1 && roles[0] === '모둠원';
+      box.innerHTML =
+        '<section class="card role-card is-revealed' + (animate ? ' pop' : '') + '">' +
+          roleHead(res) +
+          '<p class="role-caption">나의 역할</p>' +
+          roles.map(function (r) { return '<p class="role-name">' + esc(r) + '</p>'; }).join('') +
+          (plain ? '<p class="role-note">따로 맡은 담당 없이 모둠원으로 활동에 함께 참여해요.</p>' : '') +
+          '<p class="role-meta">' + (res.assignedAt ? esc(res.assignedAt) + ' 배정 · ' : '') + '역할이 바뀌면 다시 확인하세요.</p>' +
+          '<button class="btn" id="role-refresh" type="button">다시 확인</button>' +
+        '</section>';
+    } else {
+      box.innerHTML =
+        '<section class="card role-card is-ready">' +
+          roleHead(res) +
+          '<p class="role-caption">나의 역할은…</p>' +
+          '<p class="role-mystery" aria-label="아직 공개 전">? ? ?</p>' +
+          '<button class="btn primary role-reveal" id="role-reveal" type="button">확인</button>' +
+          '<p class="role-meta">누르면 두구두구… ' + (DRUM_MS / 1000) + '초 뒤에 공개돼요. (소리가 나요)</p>' +
+        '</section>';
+      $('#role-reveal').addEventListener('click', function () { reveal(id, res); });
+    }
+    var again = $('#role-refresh');
+    if (again) again.addEventListener('click', retry);
+  }
+
+  function roleHead(res) {
+    return '<p class="role-label">학번 ' + esc(res.id) + '</p><p class="role-group">' + esc(res.group) + '</p>';
+  }
+
+  function reveal(id, res) {
+    var seq = roleSeq;
+    drumming = true;
+    if (window.QuizSound) window.QuizSound.drumRoll(DRUM_MS);
+    $('#role-result').innerHTML =
+      '<section class="card role-card is-drumming" aria-busy="true">' +
+        roleHead(res) +
+        '<p class="role-drum" aria-hidden="true">🥁</p>' +
+        '<p class="role-drumtext">두구두구두구…</p>' +
+        '<div class="role-progress"><span style="animation-duration:' + DRUM_MS + 'ms"></span></div>' +
+      '</section>';
+    var fresh = null; // 드럼롤 동안 최신 정보를 한 번 더 받아서, 그걸로 공개한다
+    delete roleCache[id];
+    fetchRole(id).then(function (r) { if (r && r.ok) fresh = r; });
+    setTimeout(function () {
+      drumming = false;
+      if (seq !== roleSeq) return;
+      var final = fresh || res;
+      if (final.found) revealed[roleKey(final)] = true;
+      renderRoleState(id, final, seq, true);
+    }, DRUM_MS);
   }
 
   function roleNote(title, body, retry, label) {

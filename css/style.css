@@ -258,6 +258,24 @@ input:disabled { background: #f3f1ec; color: var(--ink-2); }
 .role-meta { margin-top: 14px; color: var(--muted); font-size: 13px; }
 .role-wait { margin-top: 10px; color: var(--ink-2); }
 .role-card.is-loading { border-style: dashed; }
+/* 탭3: 공개 전 → 두구두구 → 공개 */
+.role-mystery { font-size: 34px; font-weight: 800; letter-spacing: .35em; color: #c9c3b6; margin-top: 2px; }
+.role-card .role-reveal { min-width: 170px; font-size: 19px; min-height: 54px; }
+.role-drum { display: block; width: fit-content; margin: 16px auto 0; font-size: 54px; line-height: 1; animation: drum-shake .11s ease-in-out infinite alternate; }
+.role-drumtext { font-size: 22px; font-weight: 800; color: var(--accent); margin-top: 8px; animation: drum-pulse .22s ease-in-out infinite alternate; }
+.role-progress { height: 6px; max-width: 240px; margin: 16px auto 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.role-progress span { display: block; height: 100%; width: 0; background: var(--accent); animation: drum-fill 2s linear forwards; }
+.role-card.pop { animation: card-glow 1.2s ease-out; }
+.role-card.pop .role-name { animation: role-pop .55s cubic-bezier(.2, 1.5, .4, 1) both; }
+@keyframes drum-shake { from { transform: rotate(-9deg); } to { transform: rotate(9deg) translateY(-3px); } }
+@keyframes drum-pulse { from { opacity: .5; } to { opacity: 1; } }
+@keyframes drum-fill { to { width: 100%; } }
+@keyframes role-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes card-glow { from { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 30%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .role-drum, .role-drumtext, .role-card.pop, .role-card.pop .role-name { animation: none; }
+}
+
 .next-card { text-align: center; }
 .next-card p + p { margin-top: 2px; }
 .next-card .btn { margin-top: 14px; }
