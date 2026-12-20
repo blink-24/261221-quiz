@@ -513,7 +513,7 @@
 
   // ───────────────────────── 탭3: 모둠 역할
   // 탭1에서 학번을 넣으면 역할을 미리 받아 두고(prefetch), 탭3에서는 '확인'을 누르면
-  // 드럼롤 2초 뒤에 공개한다. 선생님이 다시 뽑았을 수 있으니 탭3을 열 때 뒤에서 새로 확인한다.
+  // 두구두구 화면(2초) 뒤에 공개한다. 선생님이 다시 뽑았을 수 있으니 탭3을 열 때 뒤에서 새로 확인한다.
   var DRUM_MS = 2000;
   var roleCache = {};   // 학번 → { res, at }
   var rolePending = {}; // 학번 → 진행 중인 요청
@@ -621,7 +621,7 @@
           '<p class="role-caption">나의 역할은…</p>' +
           '<p class="role-mystery" aria-label="아직 공개 전">? ? ?</p>' +
           '<button class="btn primary role-reveal" id="role-reveal" type="button">확인</button>' +
-          '<p class="role-meta">누르면 두구두구… ' + (DRUM_MS / 1000) + '초 뒤에 공개돼요. (소리가 나요)</p>' +
+          '<p class="role-meta">누르면 두구두구… ' + (DRUM_MS / 1000) + '초 뒤에 공개돼요.</p>' +
         '</section>';
       $('#role-reveal').addEventListener('click', function () { reveal(id, res); });
     }
@@ -636,7 +636,6 @@
   function reveal(id, res) {
     var seq = roleSeq;
     drumming = true;
-    if (window.QuizSound) window.QuizSound.drumRoll(DRUM_MS);
     $('#role-result').innerHTML =
       '<section class="card role-card is-drumming" aria-busy="true">' +
         roleHead(res) +
@@ -644,7 +643,7 @@
         '<p class="role-drumtext">두구두구두구…</p>' +
         '<div class="role-progress"><span style="animation-duration:' + DRUM_MS + 'ms"></span></div>' +
       '</section>';
-    var fresh = null; // 드럼롤 동안 최신 정보를 한 번 더 받아서, 그걸로 공개한다
+    var fresh = null; // 두구두구 동안 최신 정보를 한 번 더 받아서, 그걸로 공개한다
     delete roleCache[id];
     fetchRole(id).then(function (r) { if (r && r.ok) fresh = r; });
     setTimeout(function () {
